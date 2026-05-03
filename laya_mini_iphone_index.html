@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<title>Laya Mini: iPhone Survival</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#121212;color:#fff;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif;touch-action:none}
+  #gameWrap{height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
+  canvas{width:100%;max-width:520px;height:auto;max-height:68dvh;border-radius:18px;background:#202020;border:2px solid #444}
+  #bar{width:100%;max-width:520px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font-size:13px}
+  .pill{background:#242424;border:1px solid #444;border-radius:999px;padding:8px;text-align:center;font-weight:700}
+  #buttons{width:100%;max-width:520px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-top:6px}
+  button{border:0;border-radius:18px;padding:18px 10px;font-size:18px;font-weight:900;color:white;background:#333;box-shadow:0 4px 0 #1b1b1b}
+  button:active{transform:translateY(3px);box-shadow:0 1px 0 #111}
+  #left{background:#38445c} #right{background:#38445c} #action{background:#295742}
+  #startScreen{
+    position:fixed;inset:0;background:rgba(0,0,0,.86);display:flex;align-items:center;justify-content:center;padding:22px;z-index:5
+  }
+  #card{max-width:420px;background:#1f1f1f;border:1px solid #555;border-radius:24px;padding:22px;text-align:center}
+  #card h1{margin:0 0 8px;font-size:28px}
+  #card p{line-height:1.35;opacity:.9}
+  #startBtn{width:100%;background:#7a3cff;margin-top:12px}
+</style>
+</head>
+<body>
+<div id="gameWrap">
+  <div id="bar">
+    <div class="pill" id="time">07:00</div>
+    <div class="pill" id="stress">Stress 0</div>
+    <div class="pill" id="score">Score 0</div>
+  </div>
+  <canvas id="game" width="390" height="560"></canvas>
+  <div id="buttons">
+    <button id="left">◀</button>
+    <button id="action">ACTIE</button>
+    <button id="right">▶</button>
+  </div>
+</div>
+
+<div id="startScreen">
+  <div id="card">
+    <h1>Laya Mini</h1>
+    <p>iPhone-versie. Laya loopt automatisch. Stuur links/rechts, tik ACTIE bij een taak. Overleef tot 20:00 zonder gezinsmeltdown.</p>
+    <button id="startBtn">START</button>
+  </div>
+</div>
+
+<script>
+const c=document.getElementById("game"), ctx=c.getContext("2d");
+const W=c.width,H=c.height;
+const keys={left:false,right:false,action:false};
+let running=false, over=false, win=false;
+let last=performance.now(), clock=7*60, stress=10, score=0, msg="Start de dag.";
+let tasks=[], spawn=0;
+
+const Laya={x:195,y:300,r:17,speed:95,dir:1,energy:100};
+const baby={x:310,y:135};
+const toddler={x:82,y:160};
+
+const zones=[
+  {name:"Woonkamer",x:20,y:90,w:160,h:170,col:"#334039"},
+  {name:"Keuken",x:210,y:90,w:160,h:170,col:"#42392f"},
+  {name:"Bad/was",x:20,y:285,w:160,h:160,col:"#303d46"},
+  {name:"Slaap",x:210,y:285,w:160,h:160,col:"#3b3045"}
+];
+
+const taskTypes=[
+  {id:"bottle",txt:"Fles",ico:"🍼",x:300,y:120,need:1.7,stress:16,score:20},
+  {id:"diaper",txt:"Luier",ico:"💩",x:90,y:330,need:1.5,stress:15,score:18},
+  {id:"tantrum",txt:"Driftbui",ico:"🌋",x:82,y:160,need:2.0,stress:20,score:24},
+  {id:"toys",txt:"Speelgoed",ico:"🧸",x:80,y:230,need:1.6,stress:10,score:12},
+  {id:"dishes",txt:"Afwas",ico:"🍽️",x:245,y:225,need:1.8,stress:10,score:12},
+  {id:"laundry",txt:"Was",ico:"🧺",x:135,y:390,need:1.8,stress:10,score:12},
+  {id:"food",txt:"Eten",ico:"🍝",x:315,y:225,need:2.4,stress:20,score:30},
+  {id:"bed",txt:"Bedtijd",ico:"📖",x:300,y:390,need:2.5,stress:22,score:34}
+];
+
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+function timeText(){let h=Math.floor(clock/60),m=Math.floor(clock%60);return String(h).padStart(2,"0")+":"+String(m).padStart(2,"0")}
+function addTask(id){
+  if(tasks.length>5)return;
+  const t=taskTypes.find(x=>x.id===id)||taskTypes[Math.floor(Math.random()*taskTypes.length)];
+  if(tasks.some(a=>a.id===t.id))return;
+  tasks.push({...t,progress:0,life:18+Math.random()*12});
+}
+function randomTask(){
+  let pool=["bottle","diaper","tantrum","toys","dishes","laundry"];
+  if(clock>17*60) pool.push("food");
+  if(clock>19*60) pool.push("bed");
+  addTask(pool[Math.floor(Math.random()*pool.length)]);
+}
+function update(dt){
+  clock+=dt*7.8;
+  spawn-=dt;
+  if(spawn<=0){spawn=4.2+Math.random()*3.5;randomTask()}
+  if(Math.floor(clock)===17*60+5)addTask("food");
+  if(Math.floor(clock)===19*60+5)addTask("bed");
+
+  if(keys.left)Laya.x-=Laya.speed*dt;
+  if(keys.right)Laya.x+=Laya.speed*dt;
+  if(!keys.left&&!keys.right)Laya.x+=Laya.dir*Laya.speed*.36*dt;
+  if(Laya.x<35){Laya.x=35;Laya.dir=1}
+  if(Laya.x>W-35){Laya.x=W-35;Laya.dir=-1}
+  // automatisch op en neer langs kamers
+  Laya.y += Math.sin(performance.now()/700)*0.65;
+
+  for(const t of tasks){
+    t.life-=dt;
+    if(Math.hypot(Laya.x-t.x,Laya.y-t.y)<48 && keys.action){
+      t.progress+=dt;
+      Laya.energy-=dt*2.2;
+    }
+    if(t.life<=0){
+      stress+=t.stress;
+      t.dead=true;
+      msg=t.txt+" gemist. De jungle bijt terug.";
+    }
+    if(t.progress>=t.need){
+      stress-=t.stress*.9; score+=t.score; t.done=true;
+      msg=t.txt+" geregeld. Laya leeft nog.";
+    }
+  }
+  tasks=tasks.filter(t=>!t.done&&!t.dead);
+  stress+=dt*(tasks.length*.35);
+  stress=clamp(stress,0,110);
+  Laya.energy=clamp(Laya.energy+dt*.8,0,100);
+
+  document.getElementById("time").textContent=timeText();
+  document.getElementById("stress").textContent="Stress "+Math.floor(stress);
+  document.getElementById("score").textContent="Score "+score;
+
+  if(stress>=100){over=true;msg="GAME OVER: totale meltdown."}
+  if(clock>=20*60){over=true;win=true;msg="Dag overleefd. Niet schoon, wel glorie."}
+}
+function bar(x,y,w,v,col){
+  ctx.fillStyle="#111";ctx.fillRect(x,y,w,7);
+  ctx.fillStyle=col;ctx.fillRect(x,y,w*clamp(v,0,1),7);
+}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle="#181818";ctx.fillRect(0,0,W,H);
+  zones.forEach(z=>{
+    ctx.fillStyle=z.col;ctx.fillRect(z.x,z.y,z.w,z.h);
+    ctx.strokeStyle="#666";ctx.strokeRect(z.x,z.y,z.w,z.h);
+    ctx.fillStyle="#eee";ctx.font="13px -apple-system";ctx.fillText(z.name,z.x+8,z.y+18);
+  });
+
+  ctx.font="30px serif";ctx.fillText("👶",baby.x-15,baby.y+10);ctx.fillText("🧒",toddler.x-15,toddler.y+10);
+  ctx.font="12px -apple-system";ctx.fillStyle="#fff";ctx.fillText("baby",baby.x-14,baby.y-18);ctx.fillText("peuter",toddler.x-18,toddler.y-18);
+
+  tasks.forEach(t=>{
+    ctx.font="30px serif";ctx.fillText(t.ico,t.x-15,t.y+10);
+    ctx.fillStyle="#fff";ctx.font="12px -apple-system";ctx.fillText(t.txt,t.x-22,t.y-18);
+    bar(t.x-24,t.y+22,48,t.progress/t.need,"#6cff91");
+    bar(t.x-24,t.y+31,48,t.life/30,"#ffd35a");
+  });
+
+  ctx.fillStyle="#66ffd5";ctx.beginPath();ctx.arc(Laya.x,Laya.y,Laya.r,0,Math.PI*2);ctx.fill();
+  ctx.font="24px serif";ctx.fillText("🦸‍♀️",Laya.x-13,Laya.y+9);
+  ctx.fillStyle="#fff";ctx.font="13px -apple-system";ctx.fillText("Laya",Laya.x-14,Laya.y-22);
+
+  ctx.fillStyle="rgba(0,0,0,.7)";ctx.fillRect(12,475,W-24,70);
+  ctx.fillStyle="#fff";ctx.font="15px -apple-system";ctx.fillText(msg,24,502);
+  ctx.fillText("Blijf dicht bij een taak en houd ACTIE vast.",24,527);
+
+  if(over){
+    ctx.fillStyle="rgba(0,0,0,.82)";ctx.fillRect(20,145,W-40,250);
+    ctx.fillStyle=win?"#6cff91":"#ff5757";ctx.font="bold 30px -apple-system";ctx.fillText(win?"GEWONNEN":"GAME OVER",95,215);
+    ctx.fillStyle="#fff";ctx.font="17px -apple-system";ctx.fillText(msg,45,270);
+    ctx.fillText("Score: "+score,150,315);
+    ctx.fillText("Herlaad om opnieuw te spelen.",80,355);
+  }
+}
+function loop(now){
+  const dt=Math.min(.033,(now-last)/1000);last=now;
+  if(running&&!over)update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+function bind(id,key){
+  const el=document.getElementById(id);
+  ["touchstart","mousedown"].forEach(ev=>el.addEventListener(ev,e=>{e.preventDefault();keys[key]=true},{passive:false}));
+  ["touchend","touchcancel","mouseup","mouseleave"].forEach(ev=>el.addEventListener(ev,e=>{e.preventDefault();keys[key]=false},{passive:false}));
+}
+bind("left","left");bind("right","right");bind("action","action");
+document.addEventListener("keydown",e=>{if(e.key==="ArrowLeft")keys.left=true;if(e.key==="ArrowRight")keys.right=true;if(e.key===" "||e.key==="Enter")keys.action=true});
+document.addEventListener("keyup",e=>{if(e.key==="ArrowLeft")keys.left=false;if(e.key==="ArrowRight")keys.right=false;if(e.key===" "||e.key==="Enter")keys.action=false});
+document.getElementById("startBtn").onclick=()=>{document.getElementById("startScreen").style.display="none";running=true;msg="Daar gaat Laya. De ochtend ruikt naar banaan en gevaar.";addTask("bottle");addTask("toys")};
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
